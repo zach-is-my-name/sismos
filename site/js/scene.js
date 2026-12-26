@@ -60,6 +60,7 @@ uniform float uMinDepth;
 uniform float uMaxDepth;
 uniform float uPulseOn;
 uniform float uPulseWin;
+uniform float uSliceOn;
 uniform vec4 uClassOn;
 uniform vec4 uMechOn;
 uniform float uRegionOn;
@@ -69,6 +70,7 @@ varying vec3 vColor;
 varying float vAlpha;
 varying float vSel;
 varying float vPulse;
+varying float vSlice;
 
 float gDepth(float d) { return d < 100.0 ? d * d / 200.0 : d - 50.0; }
 
@@ -118,11 +120,16 @@ void main() {
   vColor = ramp(aDepth);
   float behind = uCutOn * step(150.0, side);
   float a = mix(1.0, 0.2, behind);
+  float sBot = (uMaxDepth < 299.5) ? (1.0 - smoothstep(0.0, 12.0, abs(aDepth - uMaxDepth))) : 0.0;
+  float sTop = (uMinDepth > 0.5) ? (1.0 - smoothstep(0.0, 10.0, abs(aDepth - uMinDepth))) * 0.65 : 0.0;
+  float sEdge = (uSliceOn > 0.5 && uGhost < 0.5) ? max(sBot, sTop) : 0.0;
   if (sel || pulse > 0.05) a = max(a, pulse * 0.85);
+  if (sEdge > 0.05) a = max(a, 0.88);
   if (sel) a = 1.0;
   vAlpha = a * mix(1.0, 0.26, uGhost);
   vSel = (sel && uGhost < 0.5) ? 1.0 : 0.0;
   vPulse = pulse;
+  vSlice = sEdge;
 }
 `;
 
@@ -131,6 +138,7 @@ varying vec3 vColor;
 varying float vAlpha;
 varying float vSel;
 varying float vPulse;
+varying float vSlice;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float r = length(p);
@@ -144,6 +152,10 @@ void main() {
   vec2 pc = p * coreScale;
   float hl = 1.0 - smoothstep(0.0, 0.8, length(pc - vec2(-0.28, -0.28)));
   col = mix(col, vec3(1.0), hl * 0.2);
+  if (vSlice > 0.02) {
+    float sRim = smoothstep(0.62, 0.90, rc) * vSlice;
+    col = mix(col, vec3(1.0, 0.89, 0.62), sRim * 0.78 + vSlice * 0.18);
+  }
   float a = disc * vAlpha;
   if (vSel > 0.5) {
     float ring = smoothstep(0.78, 0.86, rc) * (1.0 - smoothstep(0.94, 1.0, rc));
@@ -367,6 +379,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     minMag: 4.5,
     minDepth: 0,
     maxDepth: 300,
+    depthSliceOn: false,
     classOn: [1, 1, 1, 1],
     mechOn: [1, 1, 1],
     regionId: "all",
@@ -987,6 +1000,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     uMaxDepth: { value: 300 },
     uPulseOn: { value: 0 },
     uPulseWin: { value: 1 },
+    uSliceOn: { value: 0 },
     uClassOn: { value: new THREE.Vector4(1, 1, 1, 1) },
     uMechOn: { value: new THREE.Vector4(1, 1, 1, 1) },
     uRegionOn: { value: 0 },
@@ -1269,7 +1283,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
   selGeo.setAttribute("aTime", new THREE.BufferAttribute(selTime, 1));
   selGeo.setAttribute("aIdx", new THREE.BufferAttribute(new Float32Array([0]), 1));
   const selMat = new THREE.ShaderMaterial({
-    uniforms: { ...shared, uGhost: { value: 0 }, uSelected: { value: 0 }, uPulseOn: { value: 0 } },
+    uniforms: { ...shared, uGhost: { value: 0 }, uSelected: { value: 0 }, uPulseOn: { value: 0 }, uSliceOn: { value: 0 } },
     vertexShader: QUAKE_VERT, fragmentShader: QUAKE_FRAG,
     transparent: true, depthWrite: false, depthTest: false,
   });
@@ -1329,6 +1343,122 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     ]);
     regCageGeo.attributes.position.needsUpdate = true;
     regionOutlineGroup.visible = true;
+  }
+
+  // planos horizontales guía para el barrido animado de profundidad
+  const depthSliceGroup = new THREE.Group();
+  depthSliceGroup.visible = false;
+  const sliceQuadIdx = [0, 2, 1, 0, 3, 2];
+  const makeSlicePlane = (fillColor, fillOpacity, edgeColor, edgeOpacity, withGrid) => {
+    const fillGeo = new THREE.BufferGeometry();
+    fillGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(12), 3));
+    fillGeo.setIndex(sliceQuadIdx);
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: fillColor, transparent: true, opacity: fillOpacity,
+      side: THREE.DoubleSide, depthWrite: false,
+    });
+    clippedMats.push(fillMat);
+    const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+    fillMesh.renderOrder = 1;
+    fillMesh.frustumCulled = false;
+
+    const edgeGeo = new THREE.BufferGeometry();
+    edgeGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(24), 3));
+    const edgeMat = new THREE.LineBasicMaterial({
+      color: edgeColor, transparent: true, opacity: edgeOpacity, depthWrite: false,
+    });
+    clippedMats.push(edgeMat);
+    const edgeLine = new THREE.LineSegments(edgeGeo, edgeMat);
+    edgeLine.renderOrder = 4;
+    edgeLine.frustumCulled = false;
+
+    let gridGeo = null, gridLine = null;
+    if (withGrid) {
+      gridGeo = new THREE.BufferGeometry();
+      gridGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(36), 3));
+      const gridMat = new THREE.LineBasicMaterial({
+        color: edgeColor, transparent: true, opacity: 0.16, depthWrite: false,
+      });
+      clippedMats.push(gridMat);
+      gridLine = new THREE.LineSegments(gridGeo, gridMat);
+      gridLine.renderOrder = 2;
+      gridLine.frustumCulled = false;
+    }
+
+    const group = new THREE.Group();
+    group.add(fillMesh, edgeLine);
+    if (gridLine) group.add(gridLine);
+    depthSliceGroup.add(group);
+    return { group, fillGeo, edgeGeo, gridGeo };
+  };
+  const sliceTopPlane = makeSlicePlane(0xd7e6ee, 0.045, 0xd7e6ee, 0.36, false);
+  const sliceBotPlane = makeSlicePlane(0xffd07a, 0.085, 0xffd07a, 0.68, true);
+  scene.add(depthSliceGroup);
+
+  function setSlicePlaneRect(plane, x0, x1, z0, z1, y) {
+    const f = plane.fillGeo.attributes.position.array;
+    f.set([
+      x0, y, z0,
+      x1, y, z0,
+      x1, y, z1,
+      x0, y, z1,
+    ]);
+    plane.fillGeo.attributes.position.needsUpdate = true;
+    const e = plane.edgeGeo.attributes.position.array;
+    e.set([
+      x0, y, z0, x1, y, z0,
+      x1, y, z0, x1, y, z1,
+      x1, y, z1, x0, y, z1,
+      x0, y, z1, x0, y, z0,
+    ]);
+    plane.edgeGeo.attributes.position.needsUpdate = true;
+    if (plane.gridGeo) {
+      const g = plane.gridGeo.attributes.position.array;
+      let o = 0;
+      for (let s = 1; s <= 3; s++) {
+        const fx = x0 + (x1 - x0) * (s / 4);
+        g[o++] = fx; g[o++] = y; g[o++] = z0;
+        g[o++] = fx; g[o++] = y; g[o++] = z1;
+        const fz = z0 + (z1 - z0) * (s / 4);
+        g[o++] = x0; g[o++] = y; g[o++] = fz;
+        g[o++] = x1; g[o++] = y; g[o++] = fz;
+      }
+      plane.gridGeo.attributes.position.needsUpdate = true;
+    }
+  }
+  function updateDepthSliceGuide() {
+    if (!state.depthSliceOn) {
+      depthSliceGroup.visible = false;
+      shared.uSliceOn.value = 0;
+      return;
+    }
+    const [x0, x1, z0, z1] = state.regionBox || [-HALF_X, HALF_X, -HALF_Z, HALF_Z];
+    const lo = state.minDepth;
+    const hi = state.maxDepth;
+    const showTop = lo > 0.5;
+    const showBot = hi < 299.5;
+    sliceTopPlane.group.visible = showTop;
+    sliceBotPlane.group.visible = showBot;
+    if (showTop) setSlicePlaneRect(sliceTopPlane, x0, x1, z0, z1, depthY(lo, state.depthScale));
+    if (showBot) setSlicePlaneRect(sliceBotPlane, x0, x1, z0, z1, depthY(hi, state.depthScale));
+    depthSliceGroup.visible = showTop || showBot;
+    shared.uSliceOn.value = (showTop || showBot) ? 1 : 0;
+  }
+  function setDepthSliceGuide(on, minD, maxD) {
+    state.depthSliceOn = !!on;
+    if (minD != null || maxD != null) {
+      const loRaw = minD != null ? Number(minD) : state.minDepth;
+      const hiRaw = maxD != null ? Number(maxD) : state.maxDepth;
+      const lo = clamp(Number.isFinite(loRaw) ? loRaw : 0, 0, 290);
+      const hi = clamp(Number.isFinite(hiRaw) ? hiRaw : 300, Math.min(300, lo + 10), 300);
+      state.minDepth = lo;
+      state.maxDepth = hi;
+      shared.uMinDepth.value = lo;
+      shared.uMaxDepth.value = hi;
+      updateStem();
+    }
+    updateDepthSliceGuide();
+    requestRender();
   }
 
   function classOnForDepth(d) {
@@ -1669,6 +1799,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     buildCutGrid();
     buildFrame();
     updateRegionOutline();
+    updateDepthSliceGuide();
     refreshVisibility();
     if (state.viewName === "section" && !dirtyView) setView("section", { fly: false });
     requestRender();
@@ -1694,6 +1825,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     state.maxDepth = hi;
     shared.uMinDepth.value = lo;
     shared.uMaxDepth.value = hi;
+    if (state.depthSliceOn) updateDepthSliceGuide();
     updateStem();
     requestRender();
   }
@@ -1742,6 +1874,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
       shared.uRegionBox.value.set(box[0], box[1], box[2], box[3]);
     }
     updateRegionOutline();
+    updateDepthSliceGuide();
     updateStem();
     if (fly) {
       let to = null;
@@ -2291,7 +2424,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
   requestRender();
 
   return {
-    setLayers, setLift, setDepthScale, setTime, setMinMag, setDepthRange, setPulse, setClassOn, setMechOn, setRegion, setRuptureTime, setRuptureModel,
+    setLayers, setLift, setDepthScale, setTime, setMinMag, setDepthRange, setDepthSliceGuide, setPulse, setClassOn, setMechOn, setRegion, setRuptureTime, setRuptureModel,
     setSelected, setCut, setHistory, setSep19,
     setView, pick, pickVolcano, screenOf, captureBase, setSelectedVolcano, setShake, refreshLanguage,
     state, view, LIFT_MAX,

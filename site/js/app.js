@@ -71,6 +71,7 @@ const spans = {
 
 let data, scene;
 let span, k = 0, playing = null, chapter = 0, selected = -1, volcanoSel = -1, rupturePlaying = null, ruptureModel = null;
+let depthSweep = null, depthSweepMode = "60";
 let ruptureLoadToken = 0;
 
 const DHIST_BINS = 30;
@@ -355,7 +356,8 @@ function updateStats() {
     const parts = [];
     if (activeRegionId !== "all") parts.push(t("region." + activeRegionId));
     if (minMag > 4.5) parts.push("M " + minMag + "+");
-    if (minDepth > 0 || maxDepth < 300) parts.push(depthRangeText(minDepth, maxDepth));
+    if (depthSweep) parts.push(t("depth.sweepTag", { min: Math.round(minDepth), max: Math.round(maxDepth) }));
+    else if (minDepth > 0 || maxDepth < 300) parts.push(depthRangeText(minDepth, maxDepth));
     if (filtered) {
       const mLabels = MECH_KEYS.filter((_, idx) => mechOn[idx]).map((k) => t("mechFilter." + k).split(" ")[0]);
       if (mLabels.length) parts.push(mLabels.join("/"));
@@ -1117,6 +1119,7 @@ function tickPlay(now) {
 
 function startPlay() {
   if (playing) return;
+  stopDepthSweep();
   if (k >= span.steps) { k = 0; $("#time").value = 0; applyTime(); }
   playing = { from: k, start: performance.now(), raf: 0 };
   press($("#play"), true);
@@ -2109,8 +2112,114 @@ function syncMaxDepth() {
   maxEl.setAttribute("aria-valuetext", hi >= 300 ? t("depth.maxAll") : t("depth.maxLimit", { n: hi }));
   if (reset) reset.hidden = allOn;
 }
+function depthSweepText(lo, hi) {
+  if (depthSweep) {
+    return depthSweepMode === "cumul"
+      ? t("depth.sweepActiveCumul", { max: Math.round(hi) })
+      : t("depth.sweepActiveBand", { min: Math.round(lo), max: Math.round(hi) });
+  }
+  return depthSweepMode === "cumul"
+    ? t("depth.sweepHintCumul")
+    : t("depth.sweepHintBand", { w: depthSweepMode });
+}
+function syncDepthSweepUI() {
+  const ctrl = $("#depth-sweep-ctrl");
+  const playBtn = $("#depth-sweep-play");
+  const status = $("#depth-sweep-status");
+  const active = !!depthSweep;
+  if (ctrl) ctrl.classList.toggle("playing", active);
+  if (playBtn) {
+    press(playBtn, active);
+    playBtn.textContent = t(active ? "depth.sweepPause" : "depth.sweepPlay");
+  }
+  all("[data-sweep-mode]").forEach((b) => press(b, b.dataset.sweepMode === depthSweepMode));
+  if (status) {
+    const lo = scene ? scene.state.minDepth : 0;
+    const hi = scene ? scene.state.maxDepth : 300;
+    setText(status, depthSweepText(lo, hi));
+  }
+}
+function stopDepthSweep({ silent = false } = {}) {
+  if (!depthSweep) return;
+  if (depthSweep.raf) cancelAnimationFrame(depthSweep.raf);
+  if (depthSweep.timer) clearInterval(depthSweep.timer);
+  depthSweep = null;
+  scene?.setDepthSliceGuide(false);
+  syncDepthSweepUI();
+  if (!silent) {
+    buildHistogram();
+    buildBigMarks();
+    updateStats();
+    scheduleURLSync();
+  }
+}
+function applyDepthSweepFrame(lo, hi, forceStats = false) {
+  if (!scene) return;
+  scene.setDepthSliceGuide(true, lo, hi);
+  syncMaxDepth();
+  syncDepthSweepUI();
+  const rLo = Math.round(lo), rHi = Math.round(hi);
+  if (forceStats || !depthSweep || depthSweep.lastLo !== rLo || depthSweep.lastHi !== rHi) {
+    if (depthSweep) { depthSweep.lastLo = rLo; depthSweep.lastHi = rHi; }
+    updateStats();
+  }
+}
+function tickDepthSweep(now) {
+  if (!depthSweep) return;
+  const sweepMs = 10500;
+  const isCumul = depthSweepMode === "cumul";
+  const holdMs = isCumul ? 1000 : 800;
+  const cycleMs = sweepMs + holdMs;
+  const u = Math.min(1, ((now - depthSweep.start) % cycleMs) / sweepMs);
+  const quad = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+  const e = u * 0.8 + quad * 0.2;
+  let lo, hi;
+  if (isCumul) {
+    lo = 0;
+    hi = 10 + e * 290;
+  } else {
+    const w = Math.max(10, Math.min(290, Number(depthSweepMode) || 60));
+    lo = e * (300 - w);
+    hi = lo + w;
+  }
+  applyDepthSweepFrame(lo, hi, false);
+  depthSweep.raf = requestAnimationFrame(tickDepthSweep);
+}
+function startDepthSweep() {
+  if (!scene) return;
+  stopPlay();
+  if (depthSweep) stopDepthSweep({ silent: true });
+  const reduced = !!(matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  depthSweep = { raf: 0, timer: 0, start: performance.now(), lastLo: -1, lastHi: -1, step: 0 };
+  if (reduced) {
+    const isCumul = depthSweepMode === "cumul";
+    const w = isCumul ? 60 : Math.max(30, Math.min(90, Number(depthSweepMode) || 60));
+    const applyStep = () => {
+      if (!depthSweep) return;
+      const steps = [];
+      if (isCumul) {
+        for (let hi = 60; hi <= 300; hi += 60) steps.push([0, hi]);
+      } else {
+        for (let lo = 0; lo + w <= 300; lo += w) steps.push([lo, lo + w]);
+        if (steps[steps.length - 1][1] < 300) steps.push([300 - w, 300]);
+      }
+      const [lo, hi] = steps[depthSweep.step % steps.length];
+      depthSweep.step++;
+      applyDepthSweepFrame(lo, hi, true);
+      buildHistogram();
+      buildBigMarks();
+    };
+    applyStep();
+    depthSweep.timer = setInterval(applyStep, 1400);
+    return;
+  }
+  const initHi = depthSweepMode === "cumul" ? 10 : Math.max(10, Math.min(290, Number(depthSweepMode) || 60));
+  applyDepthSweepFrame(0, initHi, true);
+  depthSweep.raf = requestAnimationFrame(tickDepthSweep);
+}
 function setDepthRangeFilter(lo, hi) {
   if (!scene) return;
+  stopDepthSweep({ silent: true });
   scene.setDepthRange(lo, hi);
   syncMaxDepth();
   if (selected >= 0) {
@@ -2139,7 +2248,7 @@ function setMaxDepthFilter(val) {
   setDepthRangeFilter(Math.max(0, lo), hi);
 }
 function syncAll() {
-  syncLayers(); syncDepth(); syncMaxDepth(); syncMinMag(); syncMechFilter(); syncRegionFilter(); syncLift(); syncCutUI(); syncSpanButtons(); updateShakeUI();
+  syncLayers(); syncDepth(); syncMaxDepth(); syncDepthSweepUI(); syncMinMag(); syncMechFilter(); syncRegionFilter(); syncLift(); syncCutUI(); syncSpanButtons(); updateShakeUI();
 }
 function markView(name) {
   all("[data-view]").forEach((b) => press(b, b.dataset.view === name));
@@ -2247,6 +2356,7 @@ function goChapter(i) {
   chapter = i;
   // cada capítulo parte del catálogo completo y sin capas especiales; el capítulo las activa si las necesita
   stopRupture();
+  stopDepthSweep({ silent: true });
   ruptureLoadToken++;
   selectEvent(null);
   selectVolcano(-1);
@@ -2360,6 +2470,7 @@ function jumpToSearchEvent(idx) {
   if (idx < 0 || !data || !scene) return;
   closeSearchResults();
   stopPlay();
+  stopDepthSweep({ silent: true });
   const hist = !!scene.state.history;
   const ds = hist ? data.history : data;
   if (idx >= ds.n) return;
@@ -2829,6 +2940,7 @@ function updatePlayLabels() {
   if (play) play.textContent = t(playing ? "play.pause" : "play.play");
   const rplay = $("#rupture-play");
   if (rplay) rplay.textContent = t(rupturePlaying ? "rupture.replay" : "rupture.animate");
+  syncDepthSweepUI();
 }
 function refreshLanguageUI() {
   applyStatic();
@@ -2971,6 +3083,15 @@ function wireUI() {
   if (maxDepthEl) maxDepthEl.addEventListener("input", (e) => setMaxDepthFilter(+e.target.value));
   const maxDepthReset = $("#max-depth-reset");
   if (maxDepthReset) maxDepthReset.addEventListener("click", () => setDepthRangeFilter(0, 300));
+  const sweepPlay = $("#depth-sweep-play");
+  if (sweepPlay) sweepPlay.addEventListener("click", () => { if (depthSweep) stopDepthSweep(); else startDepthSweep(); });
+  all("[data-sweep-mode]").forEach((b) => b.addEventListener("click", () => {
+    const nextMode = b.dataset.sweepMode;
+    if (!nextMode) return;
+    depthSweepMode = nextMode;
+    syncDepthSweepUI();
+    if (depthSweep) startDepthSweep();
+  }));
   $("#lift").addEventListener("input", (e) => {
     scene.setLift(+e.target.value);
     syncLift();
