@@ -156,12 +156,13 @@ function buildHistogram() {
   const bins = span.key === "all" ? span.steps : 120;
   const counts = new Array(bins).fill(0);
   const minMag = scene ? scene.state.minMag : 4.5;
+  const maxDepth = scene ? scene.state.maxDepth : 300;
   const classOn = scene ? scene.state.classOn : [1, 1, 1, 1];
   const hist = !!(scene && scene.state.history);
   const ds = hist ? data.history : data;
   for (let i = 0; i < ds.n; i++) {
     const t = ds.time[i];
-    if (t < span.t0 || t >= span.t1 || ds.mag[i] < minMag || !classOn[depthClass(ds.depth[i])] || !mechPass(i, hist) || !regionPass(i, hist)) continue;
+    if (t < span.t0 || t >= span.t1 || ds.mag[i] < minMag || ds.depth[i] > maxDepth || !classOn[depthClass(ds.depth[i])] || !mechPass(i, hist) || !regionPass(i, hist)) continue;
     counts[Math.min(bins - 1, Math.floor((t - span.t0) / (span.t1 - span.t0) * bins))]++;
   }
   const top = Math.sqrt(Math.max(1, ...counts)), w = 1000 / bins;
@@ -272,7 +273,7 @@ function updateStats() {
   if (!span || !scene) return;
   const hist = !!scene.state.history;
   const ds = hist ? data.history : data;
-  const { minMag, classOn, t0, t1, mechOn } = scene.state;
+  const { minMag, maxDepth, classOn, t0, t1, mechOn } = scene.state;
   const counts = [0, 0, 0, 0];
   const mechCounts = [0, 0, 0];
   const regCounts = new Array(REGION_FILTERS.length).fill(0);
@@ -283,8 +284,8 @@ function updateStats() {
   let depthSum = 0;
   for (let i = 0; i < ds.n; i++) {
     const t = ds.time[i];
-    if (t < t0 || t > t1 || ds.mag[i] < minMag) continue;
     const d = ds.depth[i];
+    if (t < t0 || t > t1 || ds.mag[i] < minMag || d > maxDepth) continue;
     const c = depthClass(d);
     const inReg = regionPass(i, hist);
     const okMech = mechPass(i, hist);
@@ -450,7 +451,7 @@ function renderDepthScatter() {
 
   const hist = !!scene.state.history;
   const ds = hist ? data.history : data;
-  const { minMag, classOn, t0, t1 } = scene.state;
+  const { minMag, maxDepth, classOn, t0, t1 } = scene.state;
   const pts = [];
   const offPts = [];
   const onPts = [];
@@ -460,9 +461,9 @@ function renderDepthScatter() {
 
   for (let i = 0; i < ds.n; i++) {
     const t = ds.time[i];
-    if (t < t0 || t > t1 || ds.mag[i] < minMag || !mechPass(i, hist) || !regionPass(i, hist)) continue;
-    const mag = ds.mag[i];
     const depth = ds.depth[i];
+    if (t < t0 || t > t1 || ds.mag[i] < minMag || depth > maxDepth || !mechPass(i, hist) || !regionPass(i, hist)) continue;
+    const mag = ds.mag[i];
     const cls = depthClass(depth);
     const on = !!classOn[cls];
     const x = xOf(mag);
@@ -660,18 +661,18 @@ function renderSlabProfile() {
 
   const hist = !!scene.state.history;
   const ds = hist ? data.history : data;
-  const { minMag, classOn, t0, t1 } = scene.state;
+  const { minMag, maxDepth, classOn, t0, t1 } = scene.state;
   const pts = [];
   const bins = new Array(SPROFILE_BINS).fill(0);
   let activeN = 0, near = 0, above = 0, below = 0, rawMax = 0;
 
   for (let i = 0; i < ds.n; i++) {
     const t = ds.time[i];
-    if (t < t0 || t > t1 || ds.mag[i] < minMag || !mechPass(i, hist) || !regionPass(i, hist)) continue;
+    const depth = ds.depth[i];
+    if (t < t0 || t > t1 || ds.mag[i] < minMag || depth > maxDepth || !mechPass(i, hist) || !regionPass(i, hist)) continue;
     const sd = data.slabDepthAt ? data.slabDepthAt(ds.lon[i], ds.lat[i]) : null;
     if (sd == null) continue;
     const mag = ds.mag[i];
-    const depth = ds.depth[i];
     const cls = depthClass(depth);
     const on = !!classOn[cls];
     const diff = depth - sd;
@@ -1020,8 +1021,9 @@ function buildBigMarks() {
   const hist = !!scene.state.history;
   const ds = hist ? data.history : data;
   const marks = [];
+  const maxDepth = scene.state.maxDepth;
   for (let i = 0; i < ds.n; i++) {
-    if (ds.mag[i] < 7 || !scene.state.classOn[depthClass(ds.depth[i])] || !mechPass(i, hist) || !regionPass(i, hist)) continue;
+    if (ds.mag[i] < 7 || ds.depth[i] > maxDepth || !scene.state.classOn[depthClass(ds.depth[i])] || !mechPass(i, hist) || !regionPass(i, hist)) continue;
     const t = ds.time[i];
     if (t < span.t0 || t > span.t1) continue;
     const pct = (t - span.t0) / (span.t1 - span.t0) * 100;
@@ -2040,8 +2042,29 @@ function setRegionFilter(id, { fly = true } = {}) {
   buildBigMarks();
   updateStats();
 }
+function syncMaxDepth() {
+  const input = $("#max-depth");
+  const out = $("#max-depth-out");
+  const reset = $("#max-depth-reset");
+  if (!input || !scene) return;
+  const v = Math.round(scene.state.maxDepth);
+  input.value = String(v);
+  const allOn = v >= 300;
+  const txt = allOn ? t("depth.maxAll") : t("depth.maxLimit", { n: v });
+  if (out) out.textContent = txt;
+  input.setAttribute("aria-valuetext", txt);
+  if (reset) reset.hidden = allOn;
+}
+function setMaxDepthFilter(val) {
+  if (!scene) return;
+  scene.setMaxDepth(val);
+  syncMaxDepth();
+  buildHistogram();
+  buildBigMarks();
+  updateStats();
+}
 function syncAll() {
-  syncLayers(); syncDepth(); syncMinMag(); syncMechFilter(); syncRegionFilter(); syncLift(); syncCutUI(); syncSpanButtons(); updateShakeUI();
+  syncLayers(); syncDepth(); syncMaxDepth(); syncMinMag(); syncMechFilter(); syncRegionFilter(); syncLift(); syncCutUI(); syncSpanButtons(); updateShakeUI();
 }
 function markView(name) {
   all("[data-view]").forEach((b) => press(b, b.dataset.view === name));
@@ -2158,6 +2181,7 @@ function goChapter(i) {
   scene.setRuptureModel(data.rupture);
   scene.setRuptureTime(data.rupture.duration + 2);
   scene.setMinMag(4.5);
+  scene.setMaxDepth(300);
   scene.setClassOn([1, 1, 1, 1]);
   scene.setMechOn([1, 1, 1]);
   activeRegionId = "all";
@@ -2403,6 +2427,10 @@ function wireUI() {
   });
   const regReset = $("#region-filter-all");
   if (regReset) regReset.addEventListener("click", () => setRegionFilter("all", { fly: true }));
+  const maxDepthEl = $("#max-depth");
+  if (maxDepthEl) maxDepthEl.addEventListener("input", (e) => setMaxDepthFilter(+e.target.value));
+  const maxDepthReset = $("#max-depth-reset");
+  if (maxDepthReset) maxDepthReset.addEventListener("click", () => setMaxDepthFilter(300));
   $("#lift").addEventListener("input", (e) => {
     scene.setLift(+e.target.value);
     syncLift();
