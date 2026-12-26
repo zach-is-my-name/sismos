@@ -874,7 +874,7 @@ test("app smoke: region, compare, modal, chart and mechanism fixes", { skip: bro
       return {
         viewName: s.viewName, regionId: s.regionId, regionExclude: s.regionExclude,
         regionBoxes: s.regionBoxes && s.regionBoxes.length, sep19: s.sep19, cutOn: s.cut.on,
-        minMag: s.minMag, mechOn: [...s.mechOn], classOn: [...s.classOn], selected: s.selected,
+        minMag: s.minMag, maxDepth: s.maxDepth, mechOn: [...s.mechOn], classOn: [...s.classOn], selected: s.selected,
         activeViews: [...document.querySelectorAll("[data-view]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.view),
         activeRegions: [...document.querySelectorAll("[data-region]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.region),
         cardHidden: document.querySelector("#card").hidden,
@@ -950,6 +950,8 @@ test("app smoke: region, compare, modal, chart and mechanism fixes", { skip: bro
     await app.waitFor(`location.hash === "#cap-12" && document.querySelector("#ch-kicker")?.textContent.startsWith("12 ·") && document.querySelector("#loading")?.hidden`);
     await app.waitReady();
     await sleep(300);
+    await app.evaluate(`(() => { const el = document.querySelector("#max-depth"); el.value = "10"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await sleep(150);
     await app.evaluate(`document.querySelector('[data-region="guerrero"]').click()`);
     await sleep(300);
     await app.evaluate(`(() => { const b = document.querySelector("#open-compare"); b.focus(); b.click(); })()`);
@@ -961,8 +963,10 @@ test("app smoke: region, compare, modal, chart and mechanism fixes", { skip: bro
     assert.equal(st.regionId, "all");
     assert.equal(st.sep19, false);
     assert.equal(st.cutOn, false);
+    assert.equal(st.maxDepth, 300);
     assert.equal(st.viewName, "map");
     assert.deepEqual(st.activeViews, ["map"]);
+    assert.equal(await app.evaluate(`document.querySelector("#max-depth-out").textContent`), "Todas");
     assert.equal(st.cardHidden, false);
     assert.match(await app.evaluate(`document.querySelector("#card-title").textContent`), /Tehuantepec/);
 
@@ -971,6 +975,29 @@ test("app smoke: region, compare, modal, chart and mechanism fixes", { skip: bro
     await app.waitFor(`location.hash === "#cap-1" && document.querySelector("#ch-kicker")?.textContent.startsWith("01 ·") && document.querySelector("#loading")?.hidden`);
     await app.waitReady();
     await sleep(900);
+    await app.evaluate(`(() => { const el = document.querySelector("#max-depth"); el.value = "70"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await sleep(150);
+    st = await sceneState();
+    assert.equal(st.maxDepth, 70);
+    let md = await app.evaluate(`({
+      out: document.querySelector("#max-depth-out").textContent,
+      resetHidden: document.querySelector("#max-depth-reset").hidden,
+      count: document.querySelector("#count-label").textContent,
+    })`);
+    assert.equal(md.out, "≤ 70 km");
+    assert.equal(md.resetHidden, false);
+    const count70 = Number(md.count.match(/^[\d,]+/)[0].replace(/,/g, ""));
+    assert.ok(count70 > 0 && count70 < 3015, `unexpected count at 70 km: ${md.count}`);
+    await app.evaluate(`document.querySelector("#max-depth-reset").click()`);
+    await sleep(150);
+    st = await sceneState();
+    assert.equal(st.maxDepth, 300);
+    md = await app.evaluate(`({
+      out: document.querySelector("#max-depth-out").textContent,
+      resetHidden: document.querySelector("#max-depth-reset").hidden,
+    })`);
+    assert.equal(md.out, "Todas");
+    assert.equal(md.resetHidden, true);
     await app.evaluate(`document.querySelector('[data-mech="inversa"]').click()`);
     await sleep(150);
     st = await sceneState();

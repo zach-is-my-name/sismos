@@ -1599,6 +1599,10 @@ function jumpToCompareEvent(idx) {
     next[c] = true;
     scene.setClassOn(next);
   }
+  if (scene.state.maxDepth < data.depth[idx]) {
+    scene.setMaxDepth(300);
+    syncMaxDepth();
+  }
   if (!mechPass(idx, false)) scene.setMechOn([1, 1, 1]);
   syncMechFilter();
   buildHistogram();
@@ -2059,6 +2063,12 @@ function setMaxDepthFilter(val) {
   if (!scene) return;
   scene.setMaxDepth(val);
   syncMaxDepth();
+  if (selected >= 0) {
+    const overlay = selected === data.n && scene.state.sep19;
+    const ds = overlay || scene.state.history ? data.history : data;
+    const idx = overlay ? data.history.featured.mainshock : selected;
+    if (ds.depth[idx] > scene.state.maxDepth) selectEvent(null);
+  }
   buildHistogram();
   buildBigMarks();
   updateStats();

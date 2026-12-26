@@ -23,7 +23,7 @@ Sitio: **https://zoroastromx2.github.io/sismos/** (GitHub Pages, carpeta `site/`
   2003), Etiquetas, Mecanismos, Nombres de volcanes (rótulos opcionales con
   antisolapamiento, ordenados por altura) y línea de costa.
 - **Controles:** profundidad ×1 / ×2 (transición suave en los primeros 100 km),
-  levantar superficie (0–120 km), corte vertical con lado conservado en azimut
+  profundidad máxima (10–300 km), levantar superficie (0–120 km), corte vertical con lado conservado en azimut
   libre (0–175°) y posición ajustable, más un tirador arrastrable sobre el corte
   en la vista Mapa; rejilla de 100 km en profundidad / 200 km a lo largo y escala
   de profundidad (100–400 km) en el corte, vistas 3D, Mapa y Sección.
