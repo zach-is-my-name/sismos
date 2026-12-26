@@ -6,6 +6,12 @@
 <title data-i18n="meta.title">Bajo México · Sismos y profundidad</title>
 <meta name="description" content="Sismos de magnitud 4.5 y más, 2000–2025, en México y Centroamérica, a la profundidad donde comenzaron. Bloque 3D interactivo con datos del USGS, Slab2 y GMRT." data-i18n-content="meta.description">
 <meta name="theme-color" content="#080d12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bajo México">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23080d12'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23ec8734'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23ffe8bd'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 <script type="module">
@@ -21,6 +27,8 @@ applyStatic();
     <nav aria-label="Enlaces" data-i18n-aria-label="nav.label">
       <button id="reset-map" type="button" title="Volver al inicio" data-i18n="nav.reset" data-i18n-title="nav.resetTitle">Reiniciar</button>
       <button id="open-compare" type="button" title="Comparar dos sismos lado a lado" data-i18n-title="cmp.openTitle"><span data-i18n="cmp.open">Comparar</span><span id="cmp-nav-badge" class="cmp-badge" hidden></span></button>
+      <button id="share-link" type="button" title="Copiar enlace con los filtros y la vista actual" data-i18n="nav.share" data-i18n-title="nav.shareTitle">Compartir</button>
+      <button id="install-app" type="button" class="nav-install" hidden title="Instalar Bajo México como aplicación" data-i18n="pwa.install" data-i18n-title="pwa.installTitle">Instalar</button>
       <a href="#fuentes" data-i18n="nav.sources">Fuentes y método</a>
       <button id="export" type="button" title="Descargar la vista actual como PNG" data-i18n="nav.export" data-i18n-title="nav.exportTitle">Descargar imagen</button>
       <a href="https://github.com/zoroastromx2/sismos" target="_blank" rel="noopener">GitHub</a>
@@ -61,6 +69,14 @@ applyStatic();
       <section id="stage" aria-label="Mapa 3D de sismos" data-i18n-aria-label="stage.label">
         <canvas id="canvas" tabindex="0" aria-label="Bloque 3D de sismos de México y Centroamérica. Arrastra para girar, usa la rueda para acercar y haz clic en un sismo para ver su ficha." data-i18n-aria-label="canvas.aria"></canvas>
       <div id="labels" aria-hidden="true"></div>
+      <div id="stage-kpis" class="stage-kpis" aria-live="polite" aria-label="Resumen activo" data-i18n-aria-label="stageKpi.aria">
+        <span class="kpi-item"><em data-i18n="stageKpi.total">Sismos</em><b id="kpi-total">—</b></span>
+        <span class="kpi-sep" aria-hidden="true"></span>
+        <span class="kpi-item"><em data-i18n="stageKpi.maxMag">Máx</em><b id="kpi-max-mag">—</b></span>
+        <span class="kpi-sep" aria-hidden="true"></span>
+        <span class="kpi-item"><em data-i18n="stageKpi.avgDepth">Prof.</em><b id="kpi-avg-depth">—</b></span>
+        <span id="kpi-filter-tag" class="kpi-tag" hidden></span>
+      </div>
       <div id="hint" data-i18n="hint">Arrastra para girar · Mayús + arrastra para mover · Rueda para acercar · Clic o pasa el cursor sobre un sismo</div>
       <div id="tip" class="tip" hidden></div>
       <div id="loading">
@@ -147,11 +163,15 @@ applyStatic();
           </div>
           <div class="depth-max-ctrl">
             <div class="depth-max-head">
-              <label for="max-depth" data-i18n="depth.maxLabel">Profundidad máxima</label>
+              <label for="min-depth" data-i18n="depth.rangeLabel">Rango de profundidad</label>
               <button id="max-depth-reset" type="button" class="mech-reset" hidden data-i18n="depth.maxAll">Todas</button>
             </div>
-            <input id="max-depth" type="range" min="10" max="300" step="5" value="300" aria-label="Filtrar sismos hasta una profundidad máxima" data-i18n-aria-label="depth.maxAria">
-            <output id="max-depth-out" for="max-depth">Todas</output>
+            <div class="dual-range" id="depth-dual">
+              <div class="dual-track"><i id="depth-fill"></i></div>
+              <input id="min-depth" type="range" min="0" max="300" step="5" value="0" aria-label="Profundidad mínima" data-i18n-aria-label="depth.minAria">
+              <input id="max-depth" type="range" min="0" max="300" step="5" value="300" aria-label="Profundidad máxima" data-i18n-aria-label="depth.maxAria">
+            </div>
+            <output id="max-depth-out" for="min-depth max-depth">Todas</output>
           </div>
         </section>
 
@@ -232,6 +252,14 @@ applyStatic();
 
       <details class="psec" id="sec-stats" open>
         <summary><span data-i18n="psec.stats">Resumen</span></summary>
+        <section class="group" id="quake-search-group">
+          <h3><label for="quake-search" data-i18n="search.heading">Buscar sismo</label></h3>
+          <div class="qsearch-wrap">
+            <input id="quake-search" type="search" autocomplete="off" spellcheck="false" placeholder="Lugar, fecha o ID USGS…" data-i18n-placeholder="search.placeholder" aria-label="Buscar sismo por lugar, fecha o ID del USGS" data-i18n-aria-label="search.aria" aria-controls="quake-search-results" aria-expanded="false">
+            <button id="quake-search-clear" type="button" class="qsearch-clear" hidden aria-label="Limpiar búsqueda" data-i18n-aria-label="search.clear">×</button>
+            <div id="quake-search-results" class="qsearch-results" role="listbox" hidden></div>
+          </div>
+        </section>
         <section class="group" id="region-filter-group" aria-labelledby="region-heading">
           <div class="region-filter-head">
             <h3 id="region-heading" data-i18n="region.heading">Región sísmica</h3>
@@ -390,6 +418,29 @@ applyStatic();
     </div>
     <div id="chart-modal-body" class="chart-modal-body"></div>
   </div>
+</div>
+
+<div id="ios-install-modal" class="cmp-modal ios-modal" role="dialog" aria-modal="true" aria-labelledby="ios-install-title" hidden>
+  <div class="cmp-backdrop" data-ios-close></div>
+  <div class="cmp-dialog ios-dialog">
+    <div class="cmp-head">
+      <div>
+        <p class="kicker" data-i18n="pwa.iosKicker">Instalar en iOS</p>
+        <h2 id="ios-install-title" data-i18n="pwa.iosTitle">Instalar Bajo México</h2>
+      </div>
+      <button id="ios-install-close" type="button" class="cmp-x" aria-label="Cerrar instrucciones" data-i18n-aria-label="pwa.iosClose" data-ios-close>×</button>
+    </div>
+    <div class="ios-body">
+      <p data-i18n="pwa.iosStep1">1. Toca el botón Compartir en la barra de Safari.</p>
+      <p data-i18n="pwa.iosStep2">2. Desplázate y elige «Añadir a pantalla de inicio».</p>
+      <p class="ios-note" data-i18n="pwa.iosNote">Una vez instalada, podrás abrir Bajo México sin conexión con los datos guardados en caché.</p>
+    </div>
+  </div>
+</div>
+
+<div id="offline-toast" class="offline-toast" role="status" aria-live="polite" hidden>
+  <i aria-hidden="true"></i>
+  <span data-i18n="pwa.offline">Sin conexión · usando datos en caché</span>
 </div>
 
 <script type="module" src="js/app.js"></script>

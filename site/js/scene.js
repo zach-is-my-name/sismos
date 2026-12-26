@@ -56,7 +56,10 @@ uniform float uSelected;
 uniform float uViewportH;
 uniform float uGhost;
 uniform float uMinMag;
+uniform float uMinDepth;
 uniform float uMaxDepth;
+uniform float uPulseOn;
+uniform float uPulseWin;
 uniform vec4 uClassOn;
 uniform vec4 uMechOn;
 uniform float uRegionOn;
@@ -65,6 +68,7 @@ uniform vec4 uRegionBoxes[6];
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSel;
+varying float vPulse;
 
 float gDepth(float d) { return d < 100.0 ? d * d / 200.0 : d - 50.0; }
 
@@ -94,7 +98,7 @@ void main() {
       outRegion = inAny;
     }
   }
-  if (aTime < uT0 || aTime > uT1 || aMag < uMinMag || aDepth > uMaxDepth || cOn < 0.5 || mOn < 0.5 || outRegion || (uCutOn > 0.5 && side < 0.0)) {
+  if (aTime < uT0 || aTime > uT1 || aMag < uMinMag || aDepth < uMinDepth || aDepth > uMaxDepth || cOn < 0.5 || mOn < 0.5 || outRegion || (uCutOn > 0.5 && side < 0.0)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     return;
@@ -103,16 +107,22 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(position.x, -mapped, position.z, 1.0);
   gl_Position = projectionMatrix * mv;
   bool sel = abs(aIdx - uSelected) < 0.5;
+  float age = (uT1 - aTime) / max(uPulseWin, 1.0);
+  float pulse = (uPulseOn > 0.5 && uGhost < 0.5 && age >= 0.0 && age <= 1.0) ? (1.0 - age) : 0.0;
   float diam = 16.0 + max(0.0, aMag - 4.5) * 12.0;
   if (sel) diam *= 1.5;
+  float pulseScale = 1.0 + pulse * 1.35;
+  diam *= pulseScale;
   float px = diam * projectionMatrix[1][1] * uViewportH * 0.5 / max(1.0, -mv.z);
-  gl_PointSize = clamp(px, 2.0, 72.0);
+  gl_PointSize = clamp(px, 2.0, 96.0);
   vColor = ramp(aDepth);
   float behind = uCutOn * step(150.0, side);
   float a = mix(1.0, 0.2, behind);
+  if (sel || pulse > 0.05) a = max(a, pulse * 0.85);
   if (sel) a = 1.0;
   vAlpha = a * mix(1.0, 0.26, uGhost);
   vSel = (sel && uGhost < 0.5) ? 1.0 : 0.0;
+  vPulse = pulse;
 }
 `;
 
@@ -120,22 +130,37 @@ const QUAKE_FRAG = /* glsl */`
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSel;
+varying float vPulse;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float r = length(p);
   if (r > 1.0) discard;
-  float disc = 1.0 - smoothstep(0.88, 1.0, r);
+  float coreScale = 1.0 + vPulse * 1.35;
+  float rc = r * coreScale;
+  float disc = 1.0 - smoothstep(0.88, 1.0, rc);
   vec3 dark = vec3(0.02, 0.035, 0.05);
-  float rim = smoothstep(0.66, 0.88, r);
+  float rim = smoothstep(0.66, 0.88, rc);
   vec3 col = mix(vColor, dark, rim * 0.72);
-  float hl = 1.0 - smoothstep(0.0, 0.8, length(p - vec2(-0.28, -0.28)));
+  vec2 pc = p * coreScale;
+  float hl = 1.0 - smoothstep(0.0, 0.8, length(pc - vec2(-0.28, -0.28)));
   col = mix(col, vec3(1.0), hl * 0.2);
   float a = disc * vAlpha;
   if (vSel > 0.5) {
-    float ring = smoothstep(0.78, 0.86, r) * (1.0 - smoothstep(0.94, 1.0, r));
+    float ring = smoothstep(0.78, 0.86, rc) * (1.0 - smoothstep(0.94, 1.0, rc));
     col = mix(col, vec3(1.0), ring);
     a = max(a, ring);
   }
+  if (vPulse > 0.01) {
+    float pr = mix(0.42, 0.94, 1.0 - vPulse);
+    float ringW = mix(0.11, 0.06, 1.0 - vPulse);
+    float pRing = exp(-pow((r - pr) / ringW, 2.0)) * vPulse * vPulse;
+    float pGlow = (1.0 - smoothstep(0.0, 0.98, r)) * vPulse * vPulse * 0.28;
+    vec3 pCol = vec3(1.0, 0.90, 0.62);
+    float pa = clamp(pRing * 0.95 + pGlow, 0.0, 1.0);
+    col = mix(col, pCol, clamp(pa / max(a + pa, 0.001) + pRing * 0.4, 0.0, 1.0));
+    a = max(a, pa);
+  }
+  if (a < 0.01) discard;
   gl_FragColor = vec4(col, a);
 }
 `;
@@ -156,6 +181,7 @@ uniform float uCutOn;
 uniform float uViewportH;
 uniform float uGhost;
 uniform float uMinMag;
+uniform float uMinDepth;
 uniform float uMaxDepth;
 uniform vec4 uClassOn;
 uniform vec4 uMechOn;
@@ -186,7 +212,7 @@ void main() {
     }
   }
   vM1 = aM1; vM2 = aM2;
-  if (aTime < uT0 || aTime > uT1 || aMag < uMinMag || aDepth > uMaxDepth || cOn < 0.5 || mOn < 0.5 || outRegion || (uCutOn > 0.5 && side < 0.0)) {
+  if (aTime < uT0 || aTime > uT1 || aMag < uMinMag || aDepth < uMinDepth || aDepth > uMaxDepth || cOn < 0.5 || mOn < 0.5 || outRegion || (uCutOn > 0.5 && side < 0.0)) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     vAlpha = 0.0;
@@ -339,6 +365,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     viewName: "3d",
     selected: -1,
     minMag: 4.5,
+    minDepth: 0,
     maxDepth: 300,
     classOn: [1, 1, 1, 1],
     mechOn: [1, 1, 1],
@@ -956,7 +983,10 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     uSelected: { value: -1 },
     uViewportH: { value: 1 },
     uMinMag: { value: 4.5 },
+    uMinDepth: { value: 0 },
     uMaxDepth: { value: 300 },
+    uPulseOn: { value: 0 },
+    uPulseWin: { value: 1 },
     uClassOn: { value: new THREE.Vector4(1, 1, 1, 1) },
     uMechOn: { value: new THREE.Vector4(1, 1, 1, 1) },
     uRegionOn: { value: 0 },
@@ -1239,7 +1269,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
   selGeo.setAttribute("aTime", new THREE.BufferAttribute(selTime, 1));
   selGeo.setAttribute("aIdx", new THREE.BufferAttribute(new Float32Array([0]), 1));
   const selMat = new THREE.ShaderMaterial({
-    uniforms: { ...shared, uGhost: { value: 0 }, uSelected: { value: 0 } },
+    uniforms: { ...shared, uGhost: { value: 0 }, uSelected: { value: 0 }, uPulseOn: { value: 0 } },
     vertexShader: QUAKE_VERT, fragmentShader: QUAKE_FRAG,
     transparent: true, depthWrite: false, depthTest: false,
   });
@@ -1324,13 +1354,13 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
       idx = main1985;
       x = xOf(epi1985.lon); z = zOf(epi1985.lat);
       lon = epi1985.lon; lat = epi1985.lat; depth = hd.depth[idx];
-      if (hd.mag[idx] < state.minMag || depth > state.maxDepth || !classOnForDepth(depth) || !mechOnForCode(ds.mech[idx]) || !regionPassXZ(x, z)) { stemLine.visible = false; return; }
+      if (hd.mag[idx] < state.minMag || depth < state.minDepth || depth > state.maxDepth || !classOnForDepth(depth) || !mechOnForCode(ds.mech[idx]) || !regionPassXZ(x, z)) { stemLine.visible = false; return; }
     } else {
       ds = activeDs();
       idx = i;
       x = ds.pos[idx * 3]; z = ds.pos[idx * 3 + 2];
       lon = ds.lon[idx]; lat = ds.lat[idx]; depth = ds.depth[idx];
-      if (ds.time[idx] < state.t0 || ds.time[idx] > state.t1 || ds.mag[idx] < state.minMag || depth > state.maxDepth || !classOnForDepth(depth) || !mechOnForCode(ds.mech[idx]) || !regionPassXZ(x, z)) {
+      if (ds.time[idx] < state.t0 || ds.time[idx] > state.t1 || ds.mag[idx] < state.minMag || depth < state.minDepth || depth > state.maxDepth || !classOnForDepth(depth) || !mechOnForCode(ds.mech[idx]) || !regionPassXZ(x, z)) {
         stemLine.visible = false; return;
       }
     }
@@ -1656,10 +1686,35 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     updateStem();
     requestRender();
   }
-  function setMaxDepth(m) {
-    state.maxDepth = clamp(Number(m) || 300, 10, 300);
+  function setMinDepth(m) {
+    state.minDepth = clamp(Number(m) || 0, 0, 290);
+    if (state.minDepth > state.maxDepth - 10) state.maxDepth = Math.min(300, state.minDepth + 10);
+    shared.uMinDepth.value = state.minDepth;
     shared.uMaxDepth.value = state.maxDepth;
     updateStem();
+    requestRender();
+  }
+  function setMaxDepth(m) {
+    state.maxDepth = clamp(Number(m) || 300, 10, 300);
+    if (state.maxDepth < state.minDepth + 10) state.minDepth = Math.max(0, state.maxDepth - 10);
+    shared.uMinDepth.value = state.minDepth;
+    shared.uMaxDepth.value = state.maxDepth;
+    updateStem();
+    requestRender();
+  }
+  function setDepthRange(minD, maxD) {
+    const lo = clamp(Number(minD) || 0, 0, 290);
+    const hi = clamp(Number(maxD) || 300, Math.min(300, lo + 10), 300);
+    state.minDepth = lo;
+    state.maxDepth = hi;
+    shared.uMinDepth.value = lo;
+    shared.uMaxDepth.value = hi;
+    updateStem();
+    requestRender();
+  }
+  function setPulse(on, windowSec) {
+    shared.uPulseOn.value = on ? 1 : 0;
+    if (windowSec != null && windowSec > 0) shared.uPulseWin.value = windowSec;
     requestRender();
   }
   function setClassOn(arr) {
@@ -1919,7 +1974,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     let best = -1, bestScore = Infinity;
     const c = state.cut;
     for (let i = 0; i < ds.n; i++) {
-      if (ds.time[i] < state.t0 || ds.time[i] > state.t1 || ds.mag[i] < state.minMag || ds.depth[i] > state.maxDepth || !classOnForDepth(ds.depth[i]) || !mechOnForCode(ds.mech[i])) continue;
+      if (ds.time[i] < state.t0 || ds.time[i] > state.t1 || ds.mag[i] < state.minMag || ds.depth[i] < state.minDepth || ds.depth[i] > state.maxDepth || !classOnForDepth(ds.depth[i]) || !mechOnForCode(ds.mech[i])) continue;
       const x = ds.pos[i * 3], z = ds.pos[i * 3 + 2];
       if (!regionPassXZ(x, z)) continue;
       if (c.on && cutSideAt(c, x, z) < 0) continue;
@@ -1939,7 +1994,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     if (state.sep19) {
       const x = xOf(epi1985.lon), z = zOf(epi1985.lat);
       const side = c.on ? cutSideAt(c, x, z) : 1;
-      if (side >= 0 && regionPassXZ(x, z) && hd.depth[main1985] <= state.maxDepth && classOnForDepth(hd.depth[main1985]) && mechOnForCode(hMech[main1985])) {
+      if (side >= 0 && regionPassXZ(x, z) && hd.depth[main1985] >= state.minDepth && hd.depth[main1985] <= state.maxDepth && classOnForDepth(hd.depth[main1985]) && mechOnForCode(hMech[main1985])) {
         const y = depthY(hd.depth[main1985], state.depthScale);
         tmpV.set(x, y, z).project(camera);
         if (tmpV.z > -1 && tmpV.z < 1) {
@@ -2251,7 +2306,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
   requestRender();
 
   return {
-    setLayers, setLift, setDepthScale, setTime, setMinMag, setMaxDepth, setClassOn, setMechOn, setRegion, setRuptureTime, setRuptureModel,
+    setLayers, setLift, setDepthScale, setTime, setMinMag, setMinDepth, setMaxDepth, setDepthRange, setPulse, setClassOn, setMechOn, setRegion, setRuptureTime, setRuptureModel,
     setSelected, setCut, setHistory, setSep19,
     setView, pick, pickVolcano, screenOf, captureBase, setSelectedVolcano, setShake, refreshLanguage,
     state, view, LIFT_MAX,
