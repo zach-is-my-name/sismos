@@ -69,7 +69,7 @@ applyStatic();
       <section id="stage" aria-label="Mapa 3D de sismos" data-i18n-aria-label="stage.label">
         <canvas id="canvas" tabindex="0" aria-label="Bloque 3D de sismos de México y Centroamérica. Arrastra para girar, usa la rueda para acercar y haz clic en un sismo para ver su ficha." data-i18n-aria-label="canvas.aria"></canvas>
       <div id="labels" aria-hidden="true"></div>
-      <div id="stage-kpis" class="stage-kpis" aria-live="polite" aria-label="Resumen activo" data-i18n-aria-label="stageKpi.aria">
+      <div id="stage-kpis" class="stage-kpis" aria-label="Resumen activo" data-i18n-aria-label="stageKpi.aria">
         <span class="kpi-item"><em data-i18n="stageKpi.total">Sismos</em><b id="kpi-total">—</b></span>
         <span class="kpi-sep" aria-hidden="true"></span>
         <span class="kpi-item"><em data-i18n="stageKpi.maxMag">Máx</em><b id="kpi-max-mag">—</b></span>
@@ -169,7 +169,7 @@ applyStatic();
             <div class="dual-range" id="depth-dual">
               <div class="dual-track"><i id="depth-fill"></i></div>
               <input id="min-depth" type="range" min="0" max="300" step="5" value="0" aria-label="Profundidad mínima" data-i18n-aria-label="depth.minAria">
-              <input id="max-depth" type="range" min="0" max="300" step="5" value="300" aria-label="Profundidad máxima" data-i18n-aria-label="depth.maxAria">
+              <input id="max-depth" type="range" min="10" max="300" step="5" value="300" aria-label="Profundidad máxima" data-i18n-aria-label="depth.maxAria">
             </div>
             <output id="max-depth-out" for="min-depth max-depth">Todas</output>
           </div>

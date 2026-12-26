@@ -1686,25 +1686,10 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
     updateStem();
     requestRender();
   }
-  function setMinDepth(m) {
-    state.minDepth = clamp(Number(m) || 0, 0, 290);
-    if (state.minDepth > state.maxDepth - 10) state.maxDepth = Math.min(300, state.minDepth + 10);
-    shared.uMinDepth.value = state.minDepth;
-    shared.uMaxDepth.value = state.maxDepth;
-    updateStem();
-    requestRender();
-  }
-  function setMaxDepth(m) {
-    state.maxDepth = clamp(Number(m) || 300, 10, 300);
-    if (state.maxDepth < state.minDepth + 10) state.minDepth = Math.max(0, state.maxDepth - 10);
-    shared.uMinDepth.value = state.minDepth;
-    shared.uMaxDepth.value = state.maxDepth;
-    updateStem();
-    requestRender();
-  }
   function setDepthRange(minD, maxD) {
-    const lo = clamp(Number(minD) || 0, 0, 290);
-    const hi = clamp(Number(maxD) || 300, Math.min(300, lo + 10), 300);
+    const loRaw = Number(minD), hiRaw = Number(maxD);
+    const lo = clamp(Number.isFinite(loRaw) ? loRaw : 0, 0, 290);
+    const hi = clamp(Number.isFinite(hiRaw) ? hiRaw : 300, Math.min(300, lo + 10), 300);
     state.minDepth = lo;
     state.maxDepth = hi;
     shared.uMinDepth.value = lo;
@@ -2306,7 +2291,7 @@ export function createScene({ canvas, stage, labelBox, data, onPick, onUserMove,
   requestRender();
 
   return {
-    setLayers, setLift, setDepthScale, setTime, setMinMag, setMinDepth, setMaxDepth, setDepthRange, setPulse, setClassOn, setMechOn, setRegion, setRuptureTime, setRuptureModel,
+    setLayers, setLift, setDepthScale, setTime, setMinMag, setDepthRange, setPulse, setClassOn, setMechOn, setRegion, setRuptureTime, setRuptureModel,
     setSelected, setCut, setHistory, setSep19,
     setView, pick, pickVolcano, screenOf, captureBase, setSelectedVolcano, setShake, refreshLanguage,
     state, view, LIFT_MAX,

@@ -1,8 +1,8 @@
 // Lógica de la página: línea de tiempo, historia, controles, ficha y leyenda.
 import {
   loadData, secs, toDate, fmtDate, fmtDateTime, fmtMonthYear, fmtInt, depthHex, depthClass, magDiameter, EPOCH,
-  cutLimit, cutGeometry, lonOf, latOf, prettyVolcanoName, REGIONS, REGION_FILTERS, regionById, inRegion,
-  MECH_KEYS, MECH_CODE,
+  cutLimit, cutGeometry, cutNormal, lonOf, latOf, xOf, zOf, prettyVolcanoName,
+  REGIONS, REGION_FILTERS, regionById, inRegion, MECH_KEYS, MECH_CODE,
 } from "./data.js";
 import {
   getLang, t, initLanguage, setLang, applyStatic, monthShort, COMPASS_NAMES,
@@ -354,6 +354,7 @@ function updateStats() {
   if (kpiTag) {
     const parts = [];
     if (activeRegionId !== "all") parts.push(t("region." + activeRegionId));
+    if (minMag > 4.5) parts.push("M " + minMag + "+");
     if (minDepth > 0 || maxDepth < 300) parts.push(depthRangeText(minDepth, maxDepth));
     if (filtered) {
       const mLabels = MECH_KEYS.filter((_, idx) => mechOn[idx]).map((k) => t("mechFilter." + k).split(" ")[0]);
@@ -2104,8 +2105,8 @@ function syncMaxDepth() {
   const allOn = lo <= 0 && hi >= 300;
   const txt = depthRangeText(lo, hi);
   if (out) out.textContent = txt;
-  if (minEl) minEl.setAttribute("aria-valuetext", txt);
-  maxEl.setAttribute("aria-valuetext", txt);
+  if (minEl) minEl.setAttribute("aria-valuetext", lo <= 0 ? t("depth.maxAll") : t("depth.minLimit", { n: lo }));
+  maxEl.setAttribute("aria-valuetext", hi >= 300 ? t("depth.maxAll") : t("depth.maxLimit", { n: hi }));
   if (reset) reset.hidden = allOn;
 }
 function setDepthRangeFilter(lo, hi) {
@@ -2125,13 +2126,15 @@ function setDepthRangeFilter(lo, hi) {
 }
 function setMinDepthFilter(val) {
   if (!scene) return;
-  const lo = Math.max(0, Math.min(290, Number(val) || 0));
+  const v = Number(val);
+  const lo = Math.max(0, Math.min(290, Number.isFinite(v) ? v : 0));
   const hi = Math.max(lo + 10, scene.state.maxDepth);
   setDepthRangeFilter(lo, Math.min(300, hi));
 }
 function setMaxDepthFilter(val) {
   if (!scene) return;
-  const hi = Math.max(10, Math.min(300, Number(val) || 300));
+  const v = Number(val);
+  const hi = Math.max(10, Math.min(300, Number.isFinite(v) ? v : 300));
   const lo = Math.min(hi - 10, scene.state.minDepth);
   setDepthRangeFilter(Math.max(0, lo), hi);
 }
@@ -2279,7 +2282,36 @@ let searchResults = [];
 let searchActive = -1;
 const normStr = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const isoDateOf = (sec) => toDate(sec).toISOString().slice(0, 10);
+let searchIndexLang = null, searchIndexCatalog = null, searchIndexHistory = null;
 
+function buildSearchIndex(ds) {
+  const rows = new Array(ds.n);
+  for (let i = 0; i < ds.n; i++) {
+    rows[i] = {
+      id: normStr(ds.ids[i]),
+      place: normStr(ds.places[i]),
+      iso: isoDateOf(ds.time[i]),
+      fdate: normStr(fmtDate(ds.time[i])),
+      mag: ds.mag[i].toFixed(1),
+    };
+  }
+  return rows;
+}
+function getSearchIndex(isHistory, ds) {
+  const lang = getLang();
+  if (searchIndexLang !== lang) {
+    searchIndexLang = lang;
+    searchIndexCatalog = searchIndexHistory = null;
+  }
+  if (isHistory) return searchIndexHistory || (searchIndexHistory = buildSearchIndex(ds));
+  return searchIndexCatalog || (searchIndexCatalog = buildSearchIndex(ds));
+}
+function cutHides(lon, lat) {
+  const c = scene && scene.state.cut;
+  if (!c || !c.on) return false;
+  const [nx, nz] = cutNormal(c.az);
+  return nx * xOf(lon) + nz * zOf(lat) - c.offset < 0;
+}
 function isEventVisible(i, isHistory) {
   if (!scene) return true;
   const ds = isHistory ? data.history : data;
@@ -2287,6 +2319,7 @@ function isEventVisible(i, isHistory) {
   const t = ds.time[i], d = ds.depth[i];
   if (t < s.t0 || t > s.t1 || ds.mag[i] < s.minMag || d < s.minDepth || d > s.maxDepth) return false;
   if (!s.classOn[depthClass(d)] || !mechPass(i, isHistory) || !regionPass(i, isHistory)) return false;
+  if (cutHides(ds.lon[i], ds.lat[i])) return false;
   return true;
 }
 
@@ -2295,21 +2328,19 @@ function searchQuakes(query) {
   if (!q || !data || !scene) return [];
   const hist = !!scene.state.history;
   const ds = hist ? data.history : data;
+  const rows = getSearchIndex(hist, ds);
   const qMag = q.replace(/^m\s*/, "");
   const out = [];
   for (let i = 0; i < ds.n; i++) {
-    const id = normStr(ds.ids[i]);
-    const place = normStr(ds.places[i]);
-    const iso = isoDateOf(ds.time[i]);
-    const fdate = normStr(fmtDate(ds.time[i]));
-    const magStr = ds.mag[i].toFixed(1);
+    if (hist && span && (ds.time[i] < span.t0 || ds.time[i] > span.t1)) continue;
+    const row = rows[i];
     let score = 0;
-    if (id === q) score = 1000;
-    else if (id.includes(q)) score = 600;
-    else if (place.startsWith(q)) score = 400;
-    else if (place.includes(q)) score = 260;
-    else if (iso.includes(q) || fdate.includes(q)) score = 220;
-    else if (qMag && /^\d+(\.\d+)?$/.test(qMag) && (magStr === qMag || magStr.startsWith(qMag))) score = 140;
+    if (row.id === q) score = 1000;
+    else if (row.id.includes(q)) score = 600;
+    else if (row.place.startsWith(q)) score = 400;
+    else if (row.place.includes(q)) score = 260;
+    else if (row.iso.includes(q) || row.fdate.includes(q)) score = 220;
+    else if (qMag && /^\d+(\.\d+)?$/.test(qMag) && (row.mag === qMag || row.mag.startsWith(qMag))) score = 140;
     if (!score) continue;
     out.push({ idx: i, score, mag: ds.mag[i], time: ds.time[i], visible: isEventVisible(i, hist) });
   }
@@ -2332,6 +2363,7 @@ function jumpToSearchEvent(idx) {
   const hist = !!scene.state.history;
   const ds = hist ? data.history : data;
   if (idx >= ds.n) return;
+  if (hist && span && (ds.time[idx] < span.t0 || ds.time[idx] > span.t1)) return;
   let dirty = false;
   if (ds.time[idx] < span.t0 || ds.time[idx] > span.t1) {
     if (!hist) { setSpan("all", "end"); dirty = true; }
@@ -2356,6 +2388,16 @@ function jumpToSearchEvent(idx) {
   if (!regionPass(idx, hist)) {
     activeRegionId = "all"; activeRegion = null;
     scene.setRegion(null, { fly: false }); syncRegionFilter(); dirty = true;
+  }
+  if (cutHides(ds.lon[idx], ds.lat[idx])) {
+    scene.setCut({ on: false });
+    syncCutUI();
+    dirty = true;
+  }
+  if (scene.state.viewName !== "map") {
+    scene.setView("map", { fly: false });
+    markView("map");
+    dirty = true;
   }
   if (dirty) { buildHistogram(); buildBigMarks(); updateStats(); }
   selectEvent(idx);
@@ -2583,6 +2625,7 @@ function applyURLState(params) {
     }
   } finally {
     suppressURLSync = false;
+    syncURLNow();
   }
 }
 async function copyShareLink() {
@@ -2655,12 +2698,17 @@ function wirePWA() {
     });
     btn.addEventListener("click", async () => {
       if (deferredInstallPrompt) {
-        await deferredInstallPrompt.prompt();
-        const choice = await deferredInstallPrompt.userChoice;
-        if (choice && choice.outcome === "accepted") btn.hidden = true;
+        const promptEvent = deferredInstallPrompt;
         deferredInstallPrompt = null;
+        try {
+          await promptEvent.prompt();
+          await promptEvent.userChoice;
+        } catch { /* prompt unavailable */ }
+        btn.hidden = true;
       } else if (isIOS) {
         openIosInstall();
+      } else {
+        btn.hidden = true;
       }
     });
   }

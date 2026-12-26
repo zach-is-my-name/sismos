@@ -23,7 +23,7 @@ Sitio: **https://zoroastromx2.github.io/sismos/** (GitHub Pages, carpeta `site/`
   2003), Etiquetas, Mecanismos, Nombres de volcanes (rótulos opcionales con
   antisolapamiento, ordenados por altura) y línea de costa.
 - **Controles:** profundidad ×1 / ×2 (transición suave en los primeros 100 km),
-  profundidad máxima (10–300 km), levantar superficie (0–120 km), corte vertical con lado conservado en azimut
+  rango de profundidad mínima/máxima (0–300 km), levantar superficie (0–120 km), corte vertical con lado conservado en azimut
   libre (0–175°) y posición ajustable, más un tirador arrastrable sobre el corte
   en la vista Mapa; rejilla de 100 km en profundidad / 200 km a lo largo y escala
   de profundidad (100–400 km) en el corte, vistas 3D, Mapa y Sección.
@@ -95,6 +95,19 @@ Sitio: **https://zoroastromx2.github.io/sismos/** (GitHub Pages, carpeta `site/`
   botones «Fijar como A / B» en la ficha y «Ver en mapa» para saltar al evento.
 - **Panel plegable:** en pantallas estrechas las secciones del panel se pliegan
   y «Resumen» queda abierto por defecto.
+- **Buscar sismo:** búsqueda instantánea por lugar, fecha o ID del USGS dentro
+  de los datos activos; los resultados se marcan como «fuera de filtro» cuando
+  no cumplen los filtros y al elegirlos se ajustan el tiempo, la profundidad,
+  la región, el corte y la vista para mostrar el sismo.
+- **Resumen activo:** barra sobre el mapa con total, magnitud máxima y
+  profundidad promedio de la selección, más una etiqueta con los filtros activos.
+- **Compartir enlace:** copia una URL con el capítulo, idioma, filtros, capas,
+  corte, vista y sismo seleccionado; al abrirla se reconstruye el estado.
+- **PWA (instalar y sin conexión):** manifiesto e iconos para instalar en
+  escritorio, Android e iOS; un service worker precarga la app y todos los datos
+  sísmicos para abrir el mapa sin red y muestra un aviso cuando no hay conexión.
+  Las peticiones usan red primero con respaldo en caché para no mezclar
+  versiones antiguas y nuevas tras un despliegue.
 
 ## Estructura
 
@@ -106,14 +119,17 @@ site/                 sitio estático (lo que se publica)
   js/i18n.js          diccionarios ES/EN, textos, locale y preferencia
   js/scene.js         Three.js: terreno, losa, sismos, corte, cámara
   js/story.js         capítulos de la historia (ES/EN)
-  js/app.js           línea de tiempo, controles, ficha, leyenda
+  js/app.js           línea de tiempo, controles, ficha, leyenda, búsqueda, URL y PWA
+  sw.js               service worker (red primero, respaldo en caché sin conexión)
+  manifest.webmanifest manifiesto PWA
   data/               datos procesados (binarios + JSON)
   vendor/             three.module.min.js (r170)
-  assets/             fuente Inter
+  assets/             fuente Inter e iconos PWA
+server.js             servidor estático local sin dependencias (npm run dev)
 scripts/build_data.py pipeline de descarga y preproceso
-scripts/test_*.mjs    pruebas Node (matemáticas, i18n, humo con Chrome headless)
+scripts/test_*.mjs    pruebas Node (matemáticas, servidor y humo con Chrome headless)
 scripts/test_build_data.py pruebas del pipeline (Python/QGIS)
-package.json          metadatos de módulo para las pruebas Node
+package.json          scripts npm (dev/start/build/lint/test) y tipo de módulo
 data/raw/             descargas originales y sources.json
 SPEC.md               especificación y verificación de fuentes
 ```
@@ -125,8 +141,10 @@ python -m http.server 8765 --directory site
 # abrir http://localhost:8765/
 ```
 
-Cualquier servidor estático sirve; no uses `file://` porque los módulos y `fetch`
-requieren HTTP. En esta máquina el Python con GDAL/numpy es el de QGIS:
+También incluye un servidor local Node sin dependencias: `npm run dev` (escucha
+en `http://127.0.0.1:3000`; usa `HOST`/`PORT` para cambiarlo). Cualquier servidor
+estático sirve; no uses `file://` porque los módulos y `fetch` requieren HTTP.
+En esta máquina el Python con GDAL/numpy es el de QGIS:
 `E:\Program Files\QGIS 4.2.3\apps\Python312\python.exe`.
 
 ## Regenerar los datos
@@ -144,9 +162,10 @@ en un directorio temporal y solo reemplaza `site/data/` si todo pasa; los crudos
 truncados o ilegibles se rechazan y se vuelven a descargar. La fecha de consulta
 (`retrieved`) se conserva mientras no haya descargas nuevas y `built` registra
 cada compilación. Pruebas: `python scripts/test_build_data.py` (con el Python de
-QGIS), `node --test scripts/test_math.mjs` y `node --test scripts/test_app_smoke.mjs`
-(esta última usa Chrome/Chromium headless si está instalado). El workflow de Pages
-ejecuta `node --check`, ambas pruebas Node y valida todos los JSON de `site/data/`.
+QGIS), `npm test` (matemáticas/regiones, servidor local y humo con Chrome/Chromium
+headless si está instalado). El workflow de Pages ejecuta `node --check` también
+sobre `server.js` y `site/sw.js`, las pruebas Node y valida los JSON de
+`site/data/` y `site/manifest.webmanifest`.
 
 ## Datos y método
 

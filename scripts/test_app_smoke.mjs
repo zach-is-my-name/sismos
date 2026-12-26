@@ -1028,3 +1028,167 @@ test("app smoke: region, compare, modal, chart and mechanism fixes", { skip: bro
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("app smoke: share URL, search visibility, depth range and install prompt", { skip: browser ? false : "no Chrome/Chromium found" }, async () => {
+  const server = await serve();
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const app = await launchCdp(browser, `${origin}/?debug#cap-1`);
+  const state = () => app.evaluate(`(() => {
+    const s = window.__sismos.scene.state;
+    return { lang: document.documentElement.lang, search: location.search, hash: location.hash,
+      reg: s.regionId, minMag: s.minMag, minDepth: s.minDepth, maxDepth: s.maxDepth,
+      depthScale: s.depthScale, lift: s.lift, viewName: s.viewName, cutOn: s.cut.on,
+      cutAz: s.cut.az, cutOffset: s.cut.offset, selected: s.selected,
+      cardHidden: document.querySelector("#card").hidden };
+  })()`);
+  try {
+    await app.waitReady();
+    await sleep(400);
+    // Max depth 0 clamps to 10 (slider min and URL edge).
+    await app.evaluate(`(() => { const el = document.querySelector("#max-depth"); el.value = "0"; el.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await sleep(120);
+    let st = await state();
+    assert.equal(st.maxDepth, 10);
+    const depthUi = await app.evaluate(`({
+      out: document.querySelector("#max-depth-out").textContent,
+      minAria: document.querySelector("#min-depth").getAttribute("aria-valuetext"),
+      maxAria: document.querySelector("#max-depth").getAttribute("aria-valuetext"),
+      minVal: document.querySelector("#min-depth").value,
+      maxVal: document.querySelector("#max-depth").value,
+    })`);
+    assert.equal(depthUi.out, "≤ 10 km");
+    assert.equal(depthUi.minAria, "Todas");
+    assert.equal(depthUi.maxAria, "≤ 10 km");
+    assert.equal(depthUi.minVal, "0");
+    assert.equal(depthUi.maxVal, "10");
+    const rangeZero = await app.evaluate(`(() => { window.__sismos.scene.setDepthRange(0, 0); return { min: window.__sismos.scene.state.minDepth, max: window.__sismos.scene.state.maxDepth }; })()`);
+    assert.deepEqual(rangeZero, { min: 0, max: 10 });
+
+    // Search a cut-hidden event: it is labeled filtered out, and jumping turns cut off and frames it.
+    await app.send("Page.navigate", { url: `${origin}/?debug#cap-3` });
+    await app.waitFor(`location.hash === "#cap-3" && document.querySelector("#ch-kicker")?.textContent.startsWith("03 ·") && document.querySelector("#loading")?.hidden`);
+    await app.waitReady();
+    await sleep(1000);
+    const cutInfo = await app.evaluate(`(() => {
+      const d = window.__sismos.data;
+      let idx = -1;
+      for (let i = 0; i < d.n; i++) if (d.lat[i] < 15 && d.lon[i] > -94 && d.lon[i] < -91) { idx = i; break; }
+      const input = document.querySelector("#quake-search");
+      input.value = d.ids[idx]; input.dispatchEvent(new Event("input", { bubbles: true }));
+      return { idx, text: document.querySelector("#quake-search-results").textContent };
+    })()`);
+    assert.match(cutInfo.text, /fuera de filtro/);
+    await app.evaluate(`document.querySelector(".qsearch-item").click()`);
+    await sleep(250);
+    st = await state();
+    assert.equal(st.cutOn, false);
+    assert.equal(st.viewName, "map");
+    assert.equal(st.cardHidden, false);
+    assert.equal(st.selected, cutInfo.idx);
+
+    // History search omits events outside the fixed sep1985 timeline window.
+    await app.send("Page.navigate", { url: `${origin}/?debug#cap-11` });
+    await app.waitFor(`location.hash === "#cap-11" && document.querySelector("#ch-kicker")?.textContent.startsWith("Especial") && document.querySelector("#loading")?.hidden`);
+    await app.waitReady();
+    await sleep(300);
+    const histInfo = await app.evaluate(`(() => {
+      const h = window.__sismos.data.history;
+      const lim = (Date.UTC(1985, 9, 19) - Date.UTC(2000, 0, 1)) / 1000;
+      let later = -1;
+      for (let i = 0; i < h.n; i++) if (h.time[i] > lim) { later = i; break; }
+      const input = document.querySelector("#quake-search");
+      input.value = h.ids[later]; input.dispatchEvent(new Event("input", { bubbles: true }));
+      return { count: document.querySelectorAll(".qsearch-item").length, text: document.querySelector("#quake-search-results").textContent };
+    })()`);
+    assert.equal(histInfo.count, 0);
+    assert.match(histInfo.text, /Sin coincidencias/);
+
+    // Shared URL applies and keeps its parameters through a reload.
+    const share = "?lang=en&reg=oaxaca&mag=6&dmin=70&dmax=150&mech=inversa&cls=0111&ds=2&lift=30&view=map&cut=45,0&span=2025&ly=t0,s0,v0,p0,l0,m1,vl1,sh0&debug#cap-2";
+    await app.send("Page.navigate", { url: `${origin}/${share}` });
+    await app.waitFor(`location.hash === "#cap-2" && document.querySelector("#ch-kicker")?.textContent.startsWith("02 · The") && document.querySelector("#loading")?.hidden`);
+    await app.waitReady();
+    await sleep(500);
+    const shared = await app.evaluate(`(() => {
+      const p = new URLSearchParams(location.search);
+      return {
+        lang: document.documentElement.lang, hash: location.hash,
+        params: ["reg", "mag", "dmin", "dmax", "mech", "cls", "ds", "lift", "view", "cut", "span", "ly"].map((k) => [k, p.get(k)]),
+        regions: [...document.querySelectorAll("[data-region]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.region),
+        views: [...document.querySelectorAll("[data-view]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.view),
+        mags: [...document.querySelectorAll("[data-minmag]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.minmag),
+        spans: [...document.querySelectorAll("[data-span]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.span),
+        mechs: [...document.querySelectorAll("[data-mech]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.mech),
+        depthScale: [...document.querySelectorAll("[data-depth]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.depth),
+        cutOn: document.querySelector("#cut-on").checked, cutAz: document.querySelector("#cut-az").value, cutPos: document.querySelector("#cut-pos").value,
+        minDepth: document.querySelector("#min-depth").value, maxDepth: document.querySelector("#max-depth").value,
+        lift: document.querySelector("#lift").value,
+        layers: Object.fromEntries([...document.querySelectorAll("[data-layer]")].map((b) => [b.dataset.layer, b.checked])),
+      };
+    })()`);
+    assert.equal(shared.lang, "en");
+    assert.equal(shared.hash, "#cap-2");
+    assert.deepEqual(Object.fromEntries(shared.params), {
+      reg: "oaxaca", mag: "6", dmin: "70", dmax: "150", mech: "inversa", cls: "0111",
+      ds: "2", lift: "30", view: "map", cut: "45,0", span: "2025", ly: "t0,s0,v0,p0,l0,m1,vl1,sh0",
+    });
+    assert.deepEqual(shared.regions, ["oaxaca"]);
+    assert.deepEqual(shared.views, ["map"]);
+    assert.deepEqual(shared.mags, ["6"]);
+    assert.deepEqual(shared.spans, ["2025"]);
+    assert.deepEqual(shared.mechs, ["inversa"]);
+    assert.deepEqual(shared.depthScale, ["2"]);
+    assert.equal(shared.cutOn, true);
+    assert.equal(shared.cutAz, "45");
+    assert.equal(shared.cutPos, "0");
+    assert.equal(shared.minDepth, "70");
+    assert.equal(shared.maxDepth, "150");
+    assert.equal(shared.lift, "30");
+    assert.deepEqual(shared.layers, {
+      terrain: false, slab: false, volcanoes: false, plates: false, labels: false,
+      mechanisms: true, shaking: false, volcanoLabels: true, rupture: false,
+    });
+    await app.evaluate(`window.__beforeReload = 1`);
+    await app.send("Page.reload", { ignoreCache: true });
+    await app.waitFor(`!window.__beforeReload && location.hash === "#cap-2" && document.querySelector("#loading")?.hidden && document.querySelector("#min-depth")?.value === "70"`);
+    await app.waitReady();
+    const reloaded = await app.evaluate(`(() => {
+      const p = new URLSearchParams(location.search);
+      return {
+        lang: document.documentElement.lang,
+        reg: p.get("reg"), dmin: p.get("dmin"), dmax: p.get("dmax"), view: p.get("view"), span: p.get("span"),
+        regionPressed: [...document.querySelectorAll("[data-region]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.region),
+        viewPressed: [...document.querySelectorAll("[data-view]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.view),
+        minDepth: document.querySelector("#min-depth").value, maxDepth: document.querySelector("#max-depth").value,
+      };
+    })()`);
+    assert.equal(reloaded.lang, "en");
+    assert.equal(reloaded.reg, "oaxaca");
+    assert.equal(reloaded.dmin, "70");
+    assert.equal(reloaded.dmax, "150");
+    assert.equal(reloaded.view, "map");
+    assert.equal(reloaded.span, "2025");
+    assert.deepEqual(reloaded.regionPressed, ["oaxaca"]);
+    assert.deepEqual(reloaded.viewPressed, ["map"]);
+    assert.equal(reloaded.minDepth, "70");
+    assert.equal(reloaded.maxDepth, "150");
+
+    // Dismissing the install prompt must not leave a clickable dead button.
+    const install = await app.evaluate(`(async () => {
+      const btn = document.querySelector("#install-app");
+      const ev = new Event("beforeinstallprompt", { cancelable: true });
+      ev.prompt = async () => {};
+      ev.userChoice = Promise.resolve({ outcome: "dismissed" });
+      window.dispatchEvent(ev);
+      const shown = !btn.hidden;
+      btn.click();
+      await new Promise((r) => setTimeout(r, 40));
+      return { shown, hiddenAfter: btn.hidden };
+    })()`);
+    assert.equal(install.shown, true);
+    assert.equal(install.hiddenAfter, true);
+  } finally {
+    await app.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

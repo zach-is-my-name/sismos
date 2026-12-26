@@ -24,13 +24,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Pruebas y validación
         run: |
+          node --check server.js
+          node --check site/sw.js
           node --check site/js/i18n.js
           node --check site/js/data.js
           node --check site/js/scene.js
           node --check site/js/story.js
           node --check site/js/app.js
-          node --test scripts/test_math.mjs scripts/test_app_smoke.mjs
-          python3 -c "import json, pathlib; [json.loads(p.read_text(encoding='utf-8')) for p in pathlib.Path('site/data').glob('*.json')]"
+          node --test scripts/test_math.mjs scripts/test_server.mjs scripts/test_app_smoke.mjs
+          python3 -c "import json, pathlib; [json.loads(p.read_text(encoding='utf-8')) for p in [*pathlib.Path('site/data').glob('*.json'), pathlib.Path('site/manifest.webmanifest')]]"
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:

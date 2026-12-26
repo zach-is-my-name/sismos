@@ -1,4 +1,5 @@
-const CACHE_VERSION = "bajo-mexico-v1";
+const CACHE_VERSION = "bajo-mexico-v2";
+const CACHE_PREFIX = "bajo-mexico-";
 const PRECACHE = [
   "./",
   "./index.html",
@@ -22,15 +23,32 @@ const PRECACHE = [
   "./data/mechs.png",
   "./data/ruptures.json",
   "./data/rupture_us2000ahv0.json",
+  "./data/rupture_us2000ar20.json",
+  "./data/rupture_us2000d3km.json",
+  "./data/rupture_us6000ah9t.json",
+  "./data/rupture_us7000f93v.json",
+  "./data/rupture_us7000i9bw.json",
+  "./data/rupture_usb000pq41.json",
+  "./data/rupture_usp000bnyr.json",
+  "./data/rupture_usp000jghj.json",
   "./data/pager.json",
   "./data/history1985.json",
   "./data/eruptions.json",
   "./data/shakemaps.json",
+  "./data/shakemaps.bin",
+  "./data/shakemaps_contours.json",
   "./data/quakes.bin",
   "./data/slab.bin",
   "./data/slab_thk.bin",
   "./data/terrain.bin",
 ];
+
+async function cachePut(key, res) {
+  try {
+    const cache = await caches.open(CACHE_VERSION);
+    await cache.put(key, res);
+  } catch { /* cache no disponible o respuesta no cacheable */ }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -44,7 +62,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k)),
+        keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_VERSION).map((k) => caches.delete(k)),
       ))
       .then(() => self.clients.claim()),
   );
@@ -56,33 +74,27 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: serve cached shell when offline, update in background when online.
+  // Network-first with cache fallback so deployments never leave mixed old/new assets.
   if (req.mode === "navigate") {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_VERSION).then((c) => c.put("./index.html", copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match("./index.html").then((hit) => hit || caches.match("./"))),
-    );
+    event.respondWith((async () => {
+      try {
+        const res = await fetch(req);
+        if (res.ok) await cachePut("./index.html", res.clone());
+        return res;
+      } catch {
+        return (await caches.match("./index.html")) || (await caches.match("./")) || Response.error();
+      }
+    })());
     return;
   }
 
-  // Static app shell & seismic data: cache-first with runtime caching for lazy datasets.
-  event.respondWith(
-    caches.match(req, { ignoreSearch: false }).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        if (res.ok && res.type === "basic") {
-          const copy = res.clone();
-          caches.open(CACHE_VERSION).then((c) => c.put(req, copy));
-        }
-        return res;
-      });
-    }),
-  );
+  event.respondWith((async () => {
+    try {
+      const res = await fetch(req);
+      if (res.ok && res.type === "basic") await cachePut(req, res.clone());
+      return res;
+    } catch {
+      return (await caches.match(req)) || Response.error();
+    }
+  })());
 });
